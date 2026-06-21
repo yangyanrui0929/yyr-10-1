@@ -9,7 +9,7 @@ const ZONE_COLORS: Record<ZoneData['zoneType'], { fill: string; border: string }
 }
 
 export default function PetriDish() {
-  const canvasRef = useRef<HTMLCanvasElement>(null)
+  const innerCanvasRef = useRef<HTMLCanvasElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const isDrawingRef = useRef(false)
   const lastPosRef = useRef<{ x: number; y: number } | null>(null)
@@ -25,6 +25,7 @@ export default function PetriDish() {
   const removeZoneAt = useSimulationStore((s) => s.removeZoneAt)
   const placeCell = useSimulationStore((s) => s.placeCell)
   const setCanvasSize = useSimulationStore((s) => s.setCanvasSize)
+  const setCanvasRef = useSimulationStore((s) => s.setCanvasRef)
 
   const getZoneType = useCallback((): ZoneData['zoneType'] => {
     if (activeTool === 'brush_nutrient') return 'nutrient'
@@ -46,7 +47,12 @@ export default function PetriDish() {
   }, [setCanvasSize])
 
   useEffect(() => {
-    const canvas = canvasRef.current
+    setCanvasRef(innerCanvasRef.current)
+    return () => setCanvasRef(null)
+  }, [setCanvasRef])
+
+  useEffect(() => {
+    const canvas = innerCanvasRef.current
     if (!canvas) return
     const ctx = canvas.getContext('2d')
     if (!ctx) return
@@ -165,7 +171,7 @@ export default function PetriDish() {
   }, [cells, zones, tick, isRunning])
 
   const getCanvasPos = useCallback((e: React.MouseEvent) => {
-    const canvas = canvasRef.current
+    const canvas = innerCanvasRef.current
     if (!canvas) return { x: 0, y: 0 }
     const rect = canvas.getBoundingClientRect()
     return { x: e.clientX - rect.left, y: e.clientY - rect.top }
@@ -222,7 +228,7 @@ export default function PetriDish() {
   return (
     <div ref={containerRef} className="relative flex-1 overflow-hidden rounded-lg border border-dish-border bg-[#060b14]">
       <canvas
-        ref={canvasRef}
+        ref={innerCanvasRef}
         className="absolute inset-0 h-full w-full"
         style={{ cursor: getCursor() }}
         onMouseDown={handleMouseDown}

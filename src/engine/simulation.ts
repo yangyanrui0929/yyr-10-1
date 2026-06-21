@@ -98,6 +98,27 @@ export interface SimulationResult {
   predatorKills: number
 }
 
+function pointNearMembraneEdge(
+  px: number,
+  py: number,
+  zone: ZoneData,
+  thickness: number
+): { side: 'left' | 'right' | 'top' | 'bottom' | null; dist: number } {
+  const leftDist = Math.abs(px - zone.x)
+  const rightDist = Math.abs(px - (zone.x + zone.width))
+  const topDist = Math.abs(py - zone.y)
+  const bottomDist = Math.abs(py - (zone.y + zone.height))
+  const inX = px >= zone.x - thickness && px <= zone.x + zone.width + thickness
+  const inY = py >= zone.y - thickness && py <= zone.y + zone.height + thickness
+  if (!inX || !inY) return { side: null, dist: Infinity }
+  const minDist = Math.min(leftDist, rightDist, topDist, bottomDist)
+  if (minDist > thickness) return { side: null, dist: minDist }
+  if (minDist === leftDist) return { side: 'left', dist: leftDist }
+  if (minDist === rightDist) return { side: 'right', dist: rightDist }
+  if (minDist === topDist) return { side: 'top', dist: topDist }
+  return { side: 'bottom', dist: bottomDist }
+}
+
 export function simulateTick(
   cells: CellData[],
   zones: ZoneData[],
@@ -116,15 +137,20 @@ export function simulateTick(
   const phFactor = Math.abs(environment.ph - 7.0) / 7.0
   const nutrientFactor = environment.nutrientLevel / 100
 
+  const membraneZones = zones.filter((z) => z.zoneType === 'membrane')
+
   const updatedCells = cells.map((cell) => {
     const cfg = CELL_CONFIGS[cell.type]
     let { x, y, vx, vy, energy, age, radius } = cell
 
     let inNutrient = false
     let inToxin = false
-    let blocked = false
+
+    const prevX = x
+    const prevY = y
 
     for (const zone of zones) {
+      if (zone.zoneType === 'membrane') continue
       if (!isPointInZone(x, y, zone)) continue
       if (zone.zoneType === 'nutrient') {
         inNutrient = true
@@ -147,18 +173,6 @@ export function simulateTick(
         const d = Math.sqrt(dx * dx + dy * dy) || 1
         vx += (dx / d) * 0.08
         vy += (dy / d) * 0.08
-      } else if (zone.zoneType === 'membrane') {
-        const cx = zone.x + zone.width / 2
-        const cy = zone.y + zone.height / 2
-        const dx = x - cx
-        const dy = y - cy
-        const d = Math.sqrt(dx * dx + dy * dy) || 1
-        if (d < Math.max(zone.width, zone.height) * 0.6) {
-          const pushForce = 0.3
-          vx += (dx / d) * pushForce
-          vy += (dy / d) * pushForce
-        }
-        blocked = true
       }
     }
 
@@ -215,8 +229,64 @@ export function simulateTick(
       vy = (vy / speed) * maxSpeed
     }
 
-    x += vx * speedMult
-    y += vy * speedMult
+    const nextX = x + vx * speedMult
+    const nextY = y + vy * speedMult
+
+    let blockedX = false
+    let blockedY = false
+    for (const mem of membraneZones) {
+      const left = mem.x
+      const right = mem.x + mem.width
+      const top = mem.y
+      const bottom = mem.y + mem.height
+      const cx = (left + right) / 2
+      const cy = (top + bottom) / 2
+
+      const crossingLeftRight =
+        (prevX < left && nextX >= left - radius) && nextY >= top - radius && nextY <= bottom + radius
+      const crossingRightLeft =
+        (prevX > right && nextX <= right + radius) && nextY >= top - radius && nextY <= bottom + radius
+      const crossingTopBottom =
+        (prevY < top && nextY >= top - radius) && nextX >= left - radius && nextX <= right + radius
+      const crossingBottomTop =
+        (prevY > bottom && nextY <= bottom + radius) && nextX >= left - radius && nextX <= right + radius
+
+      if (crossingLeftRight) {
+        vx = -Math.abs(vx) * 0.6
+        blockedX = true
+      } else if (crossingRightLeft) {
+        vx = Math.abs(vx) * 0.6
+        blockedX = true
+      }
+      if (crossingTopBottom) {
+        vy = -Math.abs(vy) * 0.6
+        blockedY = true
+      } else if (crossingBottomTop) {
+        vy = Math.abs(vy) * 0.6
+        blockedY = true
+      }
+
+      if (!blockedX && !blockedY) {
+        const wasInside = prevX >= left - radius && prevX <= right + radius &&
+                          prevY >= top - radius && prevY <= bottom + radius
+        const willBeInside = nextX >= left - radius && nextX <= right + radius &&
+                             nextY >= top - radius && nextY <= bottom + radius
+        if (!wasInside && willBeInside) {
+          const dx = nextX - cx
+          const dy = nextY - cy
+          if (Math.abs(dx) / mem.width > Math.abs(dy) / mem.height) {
+            vx = dx > 0 ? Math.abs(vx) * 0.5 : -Math.abs(vx) * 0.5
+            blockedX = true
+          } else {
+            vy = dy > 0 ? Math.abs(vy) * 0.5 : -Math.abs(vy) * 0.5
+            blockedY = true
+          }
+        }
+      }
+    }
+
+    if (!blockedX) x += vx * speedMult
+    if (!blockedY) y += vy * speedMult
 
     const margin = radius
     if (x < margin) { x = margin; vx = Math.abs(vx) * 0.8 }
@@ -297,10 +367,43 @@ export function simulateTick(
     (c) => !deadCells.includes(c.id)
   )
 
+  const allCells = [...filtered, ...newCells]
+  for (let i = 0; i < allCells.length; i++) {
+    for (let j = i + 1; j < allCells.length; j++) {
+      const a = allCells[i]
+      const b = allCells[j]
+      const dx = b.x - a.x
+      const dy = b.y - a.y
+      const minDist = a.radius + b.radius
+      const distSq = dx * dx + dy * dy
+      if (distSq < minDist * minDist && distSq > 0.0001) {
+        const dist = Math.sqrt(distSq)
+        const overlap = minDist - dist
+        const nx = dx / dist
+        const ny = dy / dist
+        const pushA = overlap * 0.5
+        allCells[i] = {
+          ...a,
+          x: a.x - nx * pushA,
+          y: a.y - ny * pushA,
+          vx: a.vx - nx * 0.1,
+          vy: a.vy - ny * 0.1,
+        }
+        allCells[j] = {
+          ...b,
+          x: b.x + nx * pushA,
+          y: b.y + ny * pushA,
+          vx: b.vx + nx * 0.1,
+          vy: b.vy + ny * 0.1,
+        }
+      }
+    }
+  }
+
   const uniqueDead = [...new Set(deadCells)]
 
   return {
-    cells: [...filtered, ...newCells],
+    cells: allCells,
     newCells,
     deadCells: uniqueDead,
     newMutations,

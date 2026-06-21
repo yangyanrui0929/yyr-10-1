@@ -1,7 +1,8 @@
 import { useSimulationStore } from '@/store/simulationStore'
-import { Link } from 'react-router-dom'
-import { ArrowLeft, Camera, AlertTriangle, Clock } from 'lucide-react'
-import { FailureType } from '@/types'
+import { Link, useNavigate } from 'react-router-dom'
+import { ArrowLeft, Camera, AlertTriangle, Clock, Play, Trash2 } from 'lucide-react'
+import { FailureType, SnapshotData } from '@/types'
+import { useEffect, useState } from 'react'
 
 const FAILURE_LABELS: Record<FailureType, { label: string; color: string }> = {
   extinction: { label: '种群灭绝', color: 'text-bio-amber' },
@@ -10,12 +11,92 @@ const FAILURE_LABELS: Record<FailureType, { label: string; color: string }> = {
   membrane_breach: { label: '隔离膜破裂', color: 'text-bio-blue' },
 }
 
+function SnapshotThumb({ snap }: { snap: SnapshotData }) {
+  if (snap.thumbnail && snap.thumbnail.startsWith('data:image')) {
+    return (
+      <img
+        src={snap.thumbnail}
+        alt={snap.label}
+        className="h-20 w-full rounded object-cover"
+        style={{ imageRendering: 'pixelated' }}
+      />
+    )
+  }
+  const typeColors: Record<string, string> = {
+    normal: '#00e5a0',
+    giant: '#a855f7',
+    fast: '#4dc9f6',
+    resistant: '#f5a623',
+    predator: '#ff3366',
+    symbiont: '#ff8a80',
+  }
+  return (
+    <div className="relative flex h-20 w-full items-center justify-center overflow-hidden rounded bg-black/40">
+      <svg className="absolute inset-0 h-full w-full" viewBox="0 0 160 90">
+        {snap.zones.map((z, i) => (
+          <rect
+            key={i}
+            x={(z.x / snap.cells[0]?.x) || 10}
+            y={(z.y / snap.cells[0]?.y) || 10}
+            width={Math.min(z.width / 5, 30)}
+            height={Math.min(z.height / 5, 20)}
+            fill={
+              z.zoneType === 'nutrient'
+                ? 'rgba(0, 229, 160, 0.2)'
+                : z.zoneType === 'toxin'
+                ? 'rgba(245, 166, 35, 0.2)'
+                : 'rgba(77, 201, 246, 0.2)'
+            }
+            stroke={
+              z.zoneType === 'nutrient'
+                ? '#00e5a0'
+                : z.zoneType === 'toxin'
+                ? '#f5a623'
+                : '#4dc9f6'
+            }
+            strokeWidth={0.5}
+            strokeDasharray={z.zoneType === 'membrane' ? '2 1' : undefined}
+          />
+        ))}
+        {snap.cells.slice(0, 30).map((c, i) => (
+          <circle
+            key={i}
+            cx={10 + ((i * 37) % 140)}
+            cy={10 + ((i * 19) % 70)}
+            r={Math.min(c.radius / 2, 2.5)}
+            fill={typeColors[c.type] || c.color}
+            opacity={0.8}
+          />
+        ))}
+      </svg>
+      <span className="text-xl relative z-10">🧫</span>
+    </div>
+  )
+}
+
 export default function Records() {
+  const navigate = useNavigate()
   const snapshots = useSimulationStore((s) => s.snapshots)
   const failures = useSimulationStore((s) => s.failures)
   const mutations = useSimulationStore((s) => s.mutations)
   const objectives = useSimulationStore((s) => s.objectives)
   const restoreSnapshot = useSimulationStore((s) => s.restoreSnapshot)
+  const loadFromStorage = useSimulationStore((s) => s.loadFromStorage)
+  const saveToStorage = useSimulationStore((s) => s.saveToStorage)
+  const [mounted, setMounted] = useState(false)
+
+  useEffect(() => {
+    loadFromStorage()
+    setMounted(true)
+  }, [loadFromStorage])
+
+  const handleRestore = (id: string) => {
+    const ok = restoreSnapshot(id)
+    if (ok) {
+      saveToStorage()
+      navigate('/')
+    }
+  }
 
   const observedMutations = mutations.filter((m) => m.occurrenceCount > 0)
   const completedObjectives = objectives.filter((o) => o.completed)
@@ -56,25 +137,33 @@ export default function Records() {
             ) : (
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4">
                 {snapshots.map((snap) => (
-                  <button
+                  <div
                     key={snap.id}
-                    onClick={() => restoreSnapshot(snap.id)}
-                    className="group rounded-lg border border-dish-border bg-dish-surface/60 p-3 text-left transition-all hover:border-bio-blue/40 hover:bg-dish-surface/80"
+                    className="group overflow-hidden rounded-lg border border-dish-border bg-dish-surface/60 transition-all hover:border-bio-blue/40 hover:bg-dish-surface/80"
                   >
-                    <div className="mb-2 flex h-20 items-center justify-center rounded bg-black/30 text-2xl">
-                      🧫
+                    <div className="mb-2">
+                      <SnapshotThumb snap={snap} />
                     </div>
-                    <div className="text-[11px] text-gray-300 group-hover:text-bio-blue">
-                      {snap.label}
+                    <div className="px-3 pb-3">
+                      <div className="text-[11px] text-gray-300 group-hover:text-bio-blue">
+                        {snap.label}
+                      </div>
+                      <div className="mt-0.5 flex items-center gap-1 text-[9px] text-gray-600">
+                        <Clock size={8} />
+                        {new Date(snap.timestamp).toLocaleString('zh-CN')}
+                      </div>
+                      <div className="mt-0.5 text-[9px] text-gray-600">
+                        T:{snap.tick} | C:{snap.cells.length}
+                      </div>
+                      <button
+                        onClick={() => handleRestore(snap.id)}
+                        className="mt-2 flex w-full items-center justify-center gap-1 rounded bg-bio-blue/10 px-2 py-1 text-[10px] text-bio-blue transition-all hover:bg-bio-blue/20"
+                      >
+                        <Play size={10} />
+                        恢复并返回
+                      </button>
                     </div>
-                    <div className="flex items-center gap-1 text-[9px] text-gray-600">
-                      <Clock size={8} />
-                      {new Date(snap.timestamp).toLocaleString('zh-CN')}
-                    </div>
-                    <div className="text-[9px] text-gray-600">
-                      T:{snap.tick} | C:{snap.cells.length}
-                    </div>
-                  </button>
+                  </div>
                 ))}
               </div>
             )}

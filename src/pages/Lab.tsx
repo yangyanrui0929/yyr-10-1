@@ -7,11 +7,28 @@ import { useSimulationLoop } from '@/hooks/useSimulationLoop'
 import { useSimulationStore } from '@/store/simulationStore'
 import { Link } from 'react-router-dom'
 import { FlaskConical, BookOpen } from 'lucide-react'
+import { useEffect } from 'react'
 
 export default function Lab() {
   useSimulationLoop()
   const loadFromStorage = useSimulationStore((s) => s.loadFromStorage)
   const saveToStorage = useSimulationStore((s) => s.saveToStorage)
+
+  useEffect(() => {
+    loadFromStorage()
+    const handleBeforeUnload = () => {
+      saveToStorage()
+    }
+    window.addEventListener('beforeunload', handleBeforeUnload)
+    const saveInterval = setInterval(() => {
+      saveToStorage()
+    }, 30000)
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload)
+      clearInterval(saveInterval)
+      saveToStorage()
+    }
+  }, [loadFromStorage, saveToStorage])
 
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-dish-bg font-sans text-white">

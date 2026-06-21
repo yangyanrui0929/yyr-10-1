@@ -13,7 +13,7 @@ export function LineagePanel() {
     if (ln.parentId) {
       const arr = childrenMap.get(ln.parentId) || []
       arr.push(ln)
-      childrenMap.set(ln.cellId, arr)
+      childrenMap.set(ln.parentId, arr)
     }
   }
 

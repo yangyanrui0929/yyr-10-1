@@ -37,6 +37,7 @@ interface SimulationStore {
   predatorKills: number
   activeTab: 'lineage' | 'mutations' | 'objectives'
   rightPanelOpen: boolean
+  canvasRef: HTMLCanvasElement | null
 
   setRunning: (v: boolean) => void
   setSpeed: (v: SimSpeed) => void
@@ -47,6 +48,7 @@ interface SimulationStore {
   setActiveTab: (v: 'lineage' | 'mutations' | 'objectives') => void
   setRightPanelOpen: (v: boolean) => void
   setEnvironment: (env: Partial<EnvironmentData>) => void
+  setCanvasRef: (ref: HTMLCanvasElement | null) => void
 
   step: () => void
   reset: () => void
@@ -54,9 +56,10 @@ interface SimulationStore {
   removeZoneAt: (x: number, y: number) => void
   placeCell: (type: CellType, x: number, y: number) => void
   saveSnapshot: (label?: string) => void
-  restoreSnapshot: (id: string) => void
+  restoreSnapshot: (id: string) => boolean
   loadFromStorage: () => void
   saveToStorage: () => void
+  generateThumbnail: () => string
 }
 
 const DEFAULT_ENV: EnvironmentData = {
@@ -85,6 +88,7 @@ export const useSimulationStore = create<SimulationStore>((set, get) => ({
   predatorKills: 0,
   activeTab: 'objectives',
   rightPanelOpen: true,
+  canvasRef: null,
 
   setRunning: (v) => set({ isRunning: v }),
   setSpeed: (v) => set({ speed: v }),
@@ -96,6 +100,7 @@ export const useSimulationStore = create<SimulationStore>((set, get) => ({
   setRightPanelOpen: (v) => set({ rightPanelOpen: v }),
   setEnvironment: (env) =>
     set((s) => ({ environment: { ...s.environment, ...env } })),
+  setCanvasRef: (ref) => set({ canvasRef: ref }),
 
   step: () => {
     const s = get()
@@ -277,33 +282,64 @@ export const useSimulationStore = create<SimulationStore>((set, get) => ({
     }))
   },
 
+  generateThumbnail: () => {
+    const s = get()
+    const canvas = s.canvasRef
+    if (!canvas || canvas.width === 0 || canvas.height === 0) {
+      return ''
+    }
+    try {
+      const scale = 160 / Math.max(canvas.width, canvas.height)
+      const tw = Math.floor(canvas.width * scale)
+      const th = Math.floor(canvas.height * scale)
+      const offscreen = document.createElement('canvas')
+      offscreen.width = tw
+      offscreen.height = th
+      const octx = offscreen.getContext('2d')
+      if (octx) {
+        octx.fillStyle = '#060b14'
+        octx.fillRect(0, 0, tw, th)
+        octx.drawImage(canvas, 0, 0, tw, th)
+      }
+      return offscreen.toDataURL('image/png', 0.8)
+    } catch {
+      return ''
+    }
+  },
+
   saveSnapshot: (label) => {
     const s = get()
+    const thumbnail = s.generateThumbnail()
     const snap: SnapshotData = {
       id: `snap_${Date.now()}`,
       timestamp: Date.now(),
-      thumbnail: '',
-      cells: [...s.cells],
-      zones: [...s.zones],
+      thumbnail,
+      cells: JSON.parse(JSON.stringify(s.cells)),
+      zones: JSON.parse(JSON.stringify(s.zones)),
       environment: { ...s.environment },
       objectiveId: null,
       label: label || `快照 #${s.snapshots.length + 1}`,
       tick: s.tick,
     }
-    set((s) => ({ snapshots: [...s.snapshots, snap] }))
+    const newSnapshots = [...s.snapshots, snap]
+    set({ snapshots: newSnapshots })
+    get().saveToStorage()
   },
 
   restoreSnapshot: (id) => {
     const s = get()
     const snap = s.snapshots.find((sn) => sn.id === id)
-    if (!snap) return
+    if (!snap) return false
     set({
-      cells: snap.cells,
-      zones: snap.zones,
-      environment: snap.environment,
+      cells: JSON.parse(JSON.stringify(snap.cells)),
+      zones: JSON.parse(JSON.stringify(snap.zones)),
+      environment: { ...snap.environment },
       tick: snap.tick,
       isRunning: false,
+      lineages: [],
+      predatorKills: 0,
     })
+    return true
   },
 
   loadFromStorage: () => {
@@ -332,7 +368,21 @@ export const useSimulationStore = create<SimulationStore>((set, get) => ({
         failures: s.failures,
         mutations: s.mutations,
       }
-      localStorage.setItem('cell_courtyard_state', JSON.stringify(data))
+      const json = JSON.stringify(data)
+      try {
+        localStorage.setItem('cell_courtyard_state', json)
+      } catch (e) {
+        if (s.snapshots.length > 5) {
+          const trimmed = {
+            ...data,
+            snapshots: data.snapshots.slice(-5).map((sn: SnapshotData) => ({
+              ...sn,
+              thumbnail: sn.thumbnail.length > 100 ? '' : sn.thumbnail,
+            })),
+          }
+          localStorage.setItem('cell_courtyard_state', JSON.stringify(trimmed))
+        }
+      }
     } catch {
       // ignore
     }
